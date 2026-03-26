@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:comercial/models/AppTab.dart';
 
 void main() {
   runApp(const MyApp());
@@ -16,6 +15,43 @@ class MyApp extends StatelessWidget {
   }
 }
 
+// -------------------- MODELS --------------------
+
+class AppTab {
+  final String title;
+  final IconData icon;
+
+  AppTab({required this.title, required this.icon});
+
+  Map<String, dynamic> toJson() {
+    return {
+      'title': title,
+      'icon': icon.codePoint,
+    };
+  }
+
+  factory AppTab.fromJson(Map<String, dynamic> json) {
+    return AppTab(
+      title: json['title'],
+      icon: IconData(json['icon'], fontFamily: 'MaterialIcons'),
+    );
+  }
+}
+
+class AppNotification {
+  final String title;
+  final String subtitle;
+  final DateTime time;
+
+  AppNotification({
+    required this.title,
+    required this.subtitle,
+    required this.time,
+  });
+}
+
+// -------------------- MAIN WIDGET --------------------
+
 class BottomNavigationBarExample extends StatefulWidget {
   const BottomNavigationBarExample({super.key});
 
@@ -29,29 +65,10 @@ class _BottomNavigationBarExampleState
   int _selectedIndex = 0;
   bool _isLoading = true;
 
-  static const TextStyle optionStyle = TextStyle(
-    fontSize: 30,
-    fontWeight: FontWeight.bold,
-  );
-
   List<AppTab> _tabs = [];
+  Map<String, List<AppNotification>> _mockNotifications = {};
 
-  List<BottomNavigationBarItem> get _items => _tabs
-      .map((tab) => BottomNavigationBarItem(
-            icon: Icon(tab.icon),
-            label: tab.title,
-          ))
-      .toList();
-
-  List<Widget> get _pages => _tabs
-      .map((tab) => Text(tab.title, style: optionStyle))
-      .toList();
-
-  @override
-  void initState() {
-    super.initState();
-    _loadTabs();
-  }
+  // -------------------- DEFAULT TABS --------------------
 
   List<AppTab> _defaultTabs() {
     return [
@@ -59,6 +76,26 @@ class _BottomNavigationBarExampleState
       AppTab(title: 'Business', icon: Icons.business),
     ];
   }
+
+  // -------------------- MOCK DATA --------------------
+
+  void _generateMockNotifications() {
+    _mockNotifications = {
+      for (var tab in _tabs)
+        tab.title: List.generate(
+          15,
+          (index) => AppNotification(
+            title: "${tab.title} Notification ${index + 1}",
+            subtitle: "This is a mock notification",
+            time: DateTime.now().subtract(
+              Duration(minutes: index * 5),
+            ),
+          ),
+        )
+    };
+  }
+
+  // -------------------- STORAGE --------------------
 
   Future<void> _loadTabs() async {
     final prefs = await SharedPreferences.getInstance();
@@ -78,15 +115,17 @@ class _BottomNavigationBarExampleState
 
       setState(() {
         _tabs = loadedTabs;
+        _generateMockNotifications();
         _isLoading = false;
       });
     } catch (e) {
-      print("Error loading tabs: $e");
+      debugPrint("Error loading tabs: $e");
 
       await prefs.remove('tabs');
 
       setState(() {
         _tabs = _defaultTabs();
+        _generateMockNotifications();
         _isLoading = false;
       });
     }
@@ -97,6 +136,49 @@ class _BottomNavigationBarExampleState
     final data = jsonEncode(_tabs.map((e) => e.toJson()).toList());
     await prefs.setString('tabs', data);
   }
+
+  // -------------------- INIT --------------------
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTabs();
+  }
+
+  // -------------------- UI HELPERS --------------------
+
+  List<BottomNavigationBarItem> get _items => _tabs
+      .map((tab) => BottomNavigationBarItem(
+            icon: Icon(tab.icon),
+            label: tab.title,
+          ))
+      .toList();
+
+  List<Widget> get _pages => _tabs.map((tab) {
+        final notifications = _mockNotifications[tab.title] ?? [];
+
+        return ListView.builder(
+          itemCount: notifications.length,
+          itemBuilder: (context, index) {
+            final notif = notifications[index];
+
+            return Card(
+              margin:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: ListTile(
+                leading: const Icon(Icons.notifications),
+                title: Text(notif.title),
+                subtitle: Text(notif.subtitle),
+                trailing: Text(
+                  "${notif.time.hour.toString().padLeft(2, '0')}:${notif.time.minute.toString().padLeft(2, '0')}",
+                ),
+              ),
+            );
+          },
+        );
+      }).toList();
+
+  // -------------------- ACTIONS --------------------
 
   void _onItemTapped(int index) {
     setState(() {
@@ -123,9 +205,10 @@ class _BottomNavigationBarExampleState
                         const InputDecoration(labelText: 'Tab Name'),
                     onChanged: (value) => tabName = value,
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   DropdownButton<IconData>(
                     value: selectedIcon,
+                    isExpanded: true,
                     items: const [
                       DropdownMenuItem(
                           value: Icons.star, child: Icon(Icons.star)),
@@ -133,7 +216,8 @@ class _BottomNavigationBarExampleState
                           value: Icons.favorite,
                           child: Icon(Icons.favorite)),
                       DropdownMenuItem(
-                          value: Icons.person, child: Icon(Icons.person)),
+                          value: Icons.person,
+                          child: Icon(Icons.person)),
                       DropdownMenuItem(
                           value: Icons.settings,
                           child: Icon(Icons.settings)),
@@ -157,16 +241,32 @@ class _BottomNavigationBarExampleState
                 ),
                 ElevatedButton(
                   onPressed: () {
-                    if (tabName.isNotEmpty) {
-                      setState(() {
-                        _tabs.add(
-                          AppTab(title: tabName, icon: selectedIcon),
-                        );
-                        _selectedIndex = _tabs.length - 1;
-                      });
+                    if (tabName.trim().isEmpty) return;
 
-                      _saveTabs();
-                    }
+                    setState(() {
+                      final newTab = AppTab(
+                        title: tabName.trim(),
+                        icon: selectedIcon,
+                      );
+
+                      _tabs.add(newTab);
+
+                      _mockNotifications[newTab.title] = List.generate(
+                        10,
+                        (index) => AppNotification(
+                          title:
+                              "${newTab.title} Notification ${index + 1}",
+                          subtitle: "Mock message",
+                          time: DateTime.now().subtract(
+                            Duration(minutes: index * 3),
+                          ),
+                        ),
+                      );
+
+                      _selectedIndex = _tabs.length - 1;
+                    });
+
+                    _saveTabs();
                     Navigator.pop(context);
                   },
                   child: const Text('Add'),
@@ -178,6 +278,8 @@ class _BottomNavigationBarExampleState
       },
     );
   }
+
+  // -------------------- BUILD --------------------
 
   @override
   Widget build(BuildContext context) {
@@ -203,7 +305,7 @@ class _BottomNavigationBarExampleState
           onPressed: _showAddTabDialog,
         ),
       ),
-      body: Center(child: _pages[_selectedIndex]),
+      body: _pages[_selectedIndex],
       bottomNavigationBar: BottomNavigationBar(
         items: _items,
         currentIndex: _selectedIndex,
